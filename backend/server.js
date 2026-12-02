@@ -1,11 +1,18 @@
 const express = require('express');
 const http = require('http');
+const https = require('https');
 const { WebSocketServer } = require('ws');
 const cors = require('cors');
 const os = require('os');
 const { execFile } = require('child_process');
 
 const RateLimiter = require('./lib/rate-limiter');
+const tls = require('./lib/tls');
+
+// HTTPS is the default: screen capture, the async clipboard and PWA install
+// all require a secure context. Set TELECASTT_TLS=0 to fall back to plain HTTP.
+const TLS_ENABLED = process.env.TELECASTT_TLS !== '0';
+const tlsMaterial = TLS_ENABLED ? tls.ensureCertificates() : null;
 
 const app = express();
 
@@ -18,9 +25,19 @@ const app = express();
 // ---------------------------------------------------------------------------
 const TRUSTED_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|(?:10|127)\.[\d.]+|192\.168\.[\d.]+|172\.(?:1[6-9]|2\d|3[01])\.[\d.]+)(?::\d+)?$/;
 
+// This machine's own names (hostname, hostname.local) are trusted too, so the
+// app works when opened by name rather than by IP.
+const OWN_HOSTS = new Set(tls.localHosts());
+
 function isTrustedOrigin(origin) {
   if (!origin) return true; // non-browser or same-origin request
-  return TRUSTED_ORIGIN.test(origin);
+  if (TRUSTED_ORIGIN.test(origin)) return true;
+  try {
+    const { protocol, hostname } = new URL(origin);
+    return (protocol === 'https:' || protocol === 'http:') && OWN_HOSTS.has(hostname.toLowerCase());
+  } catch {
+    return false;
+  }
 }
 
 app.use(cors({
@@ -70,7 +87,9 @@ const asyncHandler = (fn) => (req, res, next) => {
   Promise.resolve(fn(req, res, next)).catch(next);
 };
 
-const server = http.createServer(app);
+const server = tlsMaterial
+  ? https.createServer({ key: tlsMaterial.key, cert: tlsMaterial.cert }, app)
+  : http.createServer(app);
 const wss = new WebSocketServer({
   server,
   maxPayload: 256 * 1024,
@@ -90,6 +109,22 @@ const registry = new RoomRegistry({
   ttlMs: 30 * 60 * 1000, // 30 minute room TTL
   maxRooms: 500,         // hard cap to bound memory / abuse
   maxPeersPerRoom: MAX_PEERS_PER_ROOM,
+});
+
+// --- TLS trust bootstrap ---
+// Only the *public* CA certificate is served, so other devices can trust this
+// host once. The CA private key never leaves the machine.
+app.get('/ca.crt', (req, res) => {
+  if (!tlsMaterial) return res.status(404).json({ error: 'TLS is disabled.' });
+  res.type('application/x-x509-ca-cert');
+  res.set('Content-Disposition', 'attachment; filename="telecastt-ca.crt"');
+  res.send(tlsMaterial.ca);
+});
+
+app.get('/api/tls-info', (req, res) => {
+  res.json(tlsMaterial
+    ? { enabled: true, caFingerprint: tls.fingerprint(tlsMaterial.ca), hosts: tlsMaterial.hosts }
+    : { enabled: false });
 });
 
 // Network Interfaces API — prefer Wi-Fi/Ethernet over virtual adapters
@@ -410,7 +445,15 @@ process.on('unhandledRejection', (reason) => {
 
 const PORT = process.env.PORT || 3001;
 server.listen(PORT, () => {
-  console.log(`Signaling Server running on port ${PORT}`);
+  const scheme = tlsMaterial ? 'https/wss' : 'http/ws';
+  console.log(`Signaling Server running on port ${PORT} (${scheme})`);
+  if (tlsMaterial) {
+    if (tlsMaterial.caCreated) {
+      console.log(`[TLS] Created a new local CA in ${tlsMaterial.dir}`);
+      console.log('[TLS] Trust it once on each device: run scripts/Trust-TelecasttCA.ps1, or open /ca.crt');
+    }
+    console.log(`[TLS] CA fingerprint ${tls.fingerprint(tlsMaterial.ca)}`);
+  }
 });
 
 module.exports = { app, server };

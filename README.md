@@ -68,7 +68,7 @@ Because trust matters more than hype:
 | Multi-PC mesh, mirror/extend, remote control, adaptive quality, clipboard | ✅ Works today, in-browser, over LAN |
 | OS input injection + virtual-display provisioning | 🪟 **Windows host companion** (Win32 `InjectTouchInput` / `SetCursorPos` / `keybd_event`); IDD virtual-display scripts are **experimental**. macOS/Linux injection is planned |
 | Extend-mode tiling | ✅ Vertical-column auto-tiling; regions map to fill each screen (some aspect stretch). True OS-level extension across machines needs N virtual displays (planned) |
-| Transport security | ⚠️ WebRTC media/data are DTLS-SRTP encrypted, but **signaling is plain `ws://` by default** on the LAN — TLS/`wss://` is on the roadmap |
+| Transport security | ✅ **HTTPS + `wss://` by default** via a local CA the host generates; each device trusts it once. WebRTC media/data are DTLS-SRTP encrypted |
 | Cross-NAT / internet use | ⚠️ STUN only today; a **TURN** relay is needed for firewalled/WAN links (planned) |
 | File transfer, rich (image) clipboard | 🚧 Not yet |
 | Native mobile/desktop store apps | ❌ Not planned — this is a web-first PWA |
@@ -130,17 +130,29 @@ npm run dev        # served with --host so other devices can reach it
 - On the **primary PC**, open the app, click **Initialize Host**, and pick the screen/window to
   share. A room code + QR appear.
 
-**4. Connect a secondary**
-- On another PC, open `http://<PRIMARY-LAN-IP>:5173` (or scan the QR) and enter the code.
+**4. Trust the host's certificate (once per device)**
+
+Telecastt serves everything over HTTPS so screen capture, clipboard and PWA install work.
+On first start the host companion creates a **local certificate authority** in
+`%APPDATA%\Telecastt\certs` and prints its SHA-256 fingerprint.
+- On the **primary PC**: `scripts\Trust-TelecasttCA.ps1`
+- On a **Windows secondary**: `scripts\Trust-TelecasttCA.ps1 -HostAddress <PRIMARY-LAN-IP>` —
+  it downloads the CA and asks you to confirm the fingerprint matches the host's.
+- On **macOS / Linux / other**: download `https://<PRIMARY-LAN-IP>:3001/ca.crt` and add it to the
+  system trust store (Firefox: enable `security.enterprise_roots.enabled` or import it there).
+
+The CA key never leaves the host; only the public certificate is served. If the host's LAN
+address changes, its certificate is re-issued automatically under the same CA, so devices
+stay trusted. Set `TELECASTT_TLS=0` (both backend and frontend) to fall back to plain HTTP.
+
+**5. Connect a secondary**
+- On another PC, open `https://<PRIMARY-LAN-IP>:5173` (or scan the QR) and enter the code.
 - Repeat for more secondaries.
 
-**5. Mirror or Extend**
+**6. Mirror or Extend**
 - In the host's **Display mode**, choose **Mirror** (all screens show the whole desktop) or
   **Extend** (the desktop tiles across your secondaries). Control the host from any secondary.
 
-> Tip: several browser APIs (screen capture, clipboard) require a secure context. On the LAN,
-> `localhost` is fine on the host; for secondaries, serve over HTTPS or use the host's IP as
-> allowed by your browser. TLS-by-default is on the roadmap.
 
 ---
 
@@ -159,10 +171,11 @@ Telecastt injects OS input, so it treats authorization seriously:
 - **Sanitized input** — every remote input payload is coerced to a fixed, allow-listed, clamped
   shape before it reaches the injector (no shell, no command injection).
 - **Origin allow-list** — signaling accepts only same-machine / private-LAN origins.
+- **TLS by default** — app, API and signaling are served over HTTPS/`wss://` with a local CA
+  (fingerprint-verified when a device first trusts it).
 
-Known gap: signaling is plain `ws://` on the LAN by default — see
-[`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md) for the full audit and remediation plan
-(TLS, host-approval consent, longer codes).
+Remaining gaps (host-approval consent, longer codes) are tracked in
+[`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md).
 
 ---
 
@@ -182,7 +195,7 @@ Known gap: signaling is plain `ws://` on the LAN by default — see
 Highlights (full plans in [`docs/`](docs/)):
 
 - Extended-display: grid tiling, drag-to-arrange layouts, per-region input mapping to real monitors.
-- Transport: TLS/`wss://` by default, TURN for cross-NAT, host-approval consent, longer codes.
+- Transport: TURN for cross-NAT, host-approval consent, longer codes.
 - Continuity: file/folder transfer, rich (image) clipboard.
 - Performance: motion-to-photon instrumentation, dirty-rectangle encoding, WebGPU compositor.
 - Reach: macOS/Linux host companion.
