@@ -28,3 +28,6 @@ npm-debug.log*
 
 # Telecastt VDD
 C:\Telecastt-VDD\
+
+# Rust agent
+agent/target/
