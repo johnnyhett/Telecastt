@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Activity, Monitor, Power, Radio, ShieldCheck, Wifi, WifiOff } from 'lucide-react';
+import { Activity, Columns3, Copy, Monitor, Power, Radio, ShieldCheck, Wifi, WifiOff } from 'lucide-react';
 import type { ConnectionState, StreamSettings } from '../lib/types';
 import QRPanel from './QRPanel';
 import DisplayControls from './DisplayControls';
@@ -9,9 +9,9 @@ interface HostViewProps {
   localIp: string;
   isReady: boolean;
   peerCount: number;
-  extend: boolean;
-  onToggleExtend: (v: boolean) => void;
   connectionState: ConnectionState;
+  extend: boolean;
+  onExtendChange: (extend: boolean) => void;
   onSettingsChange: (settings: StreamSettings) => void;
   onDisconnect: () => void;
 }
@@ -25,9 +25,9 @@ export default function HostView({
   localIp,
   isReady,
   peerCount,
-  extend,
-  onToggleExtend,
   connectionState,
+  extend,
+  onExtendChange,
   onSettingsChange,
   onDisconnect,
 }: HostViewProps) {
@@ -96,29 +96,29 @@ export default function HostView({
 
           <div className="field">
             <span className="field-label">Display mode</span>
-            <div className="seg">
+            <div className="segmented" role="group" aria-label="Display mode">
               <button
-                className={`seg-btn${!extend ? ' is-active' : ''}`}
-                onClick={() => onToggleExtend(false)}
                 type="button"
+                className={`segmented-option ${extend ? '' : 'is-active'}`}
+                aria-pressed={!extend}
+                onClick={() => onExtendChange(false)}
               >
-                Mirror
+                <Copy size={14} /> Mirror
               </button>
               <button
-                className={`seg-btn${extend ? ' is-active' : ''}`}
-                onClick={() => onToggleExtend(true)}
                 type="button"
+                className={`segmented-option ${extend ? 'is-active' : ''}`}
+                aria-pressed={extend}
+                onClick={() => onExtendChange(true)}
               >
-                Extend
+                <Columns3 size={14} /> Extend
               </button>
             </div>
-            {extend && (
-              <p className="vdd-card-note">
-                {peerCount > 1
-                  ? `Desktop tiled across ${peerCount} screens.`
-                  : 'Add a second screen to tile the desktop.'}
-              </p>
-            )}
+            <span className="field-hint">
+              {extend
+                ? `Desktop tiled across ${peerCount || 'your'} screen${peerCount === 1 ? '' : 's'} — each shows its own column.`
+                : 'Every connected screen shows the whole desktop.'}
+            </span>
           </div>
 
           <label className="field">

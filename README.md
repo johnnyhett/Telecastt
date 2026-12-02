@@ -6,10 +6,11 @@
 
   <p>
     <a href="#overview">Overview</a> &bull;
+    <a href="#use-cases">Use cases</a> &bull;
     <a href="#what-it-does">Features</a> &bull;
-    <a href="#honest-scope">Scope</a> &bull;
     <a href="#architecture">Architecture</a> &bull;
     <a href="#quickstart">Quickstart</a> &bull;
+    <a href="#development--testing">Development</a> &bull;
     <a href="#security">Security</a> &bull;
     <a href="#roadmap">Roadmap</a>
   </p>
@@ -34,6 +35,20 @@ performs OS-level input injection and display provisioning.
 
 <!-- A short demo GIF lives here once recorded — see docs/DEMO.md for the storyboard.
      ![Telecastt demo](assets/demo.gif) -->
+
+---
+
+## Use cases
+
+- **A second monitor, instantly.** Set a laptop beside your desktop, hit **Extend**, and the
+  desktop spills onto it — no cables, no dock.
+- **Reuse an old PC as a display.** Turn a spare machine into a dashboard, chat, or reference
+  screen for your main rig.
+- **Control from across the room.** Drive your desktop from a laptop on the couch — its own mouse
+  and keyboard included.
+- **Present without dongles.** Mirror your screen into any nearby computer's browser.
+- **Cross-OS by default.** A secondary is just a browser, so a Mac or Linux laptop can be a screen
+  for your Windows PC today (host companions for more OSes are on the roadmap).
 
 ---
 
@@ -66,10 +81,11 @@ Because trust matters more than hype:
 | Area | Status |
 | :-- | :-- |
 | Multi-PC mesh, mirror/extend, remote control, adaptive quality, clipboard | ✅ Works today, in-browser, over LAN |
-| OS input injection + virtual-display provisioning | 🪟 **Windows host companion** (Win32 `InjectTouchInput` / `SetCursorPos` / `keybd_event`); IDD virtual-display scripts are **experimental**. macOS/Linux injection is planned |
-| Extend-mode tiling | ✅ Vertical-column auto-tiling; regions map to fill each screen (some aspect stretch). True OS-level extension across machines needs N virtual displays (planned) |
+| OS input injection + virtual-display provisioning | 🪟 **Windows host companion** (Win32 `InjectTouchInput` / `SetCursorPos` / `keybd_event`); IDD virtual-display scripts are **experimental** and need a signed driver or test-signing mode. macOS/Linux injection is planned |
+| Extend-mode tiling | ✅ Mirror/Extend toggle on the host; vertical-column auto-tiling, regions map to fill each screen (some aspect stretch). True OS-level extension across machines needs N virtual displays (planned) |
 | Transport security | ✅ **HTTPS + `wss://` by default** via a local CA the host generates; each device trusts it once. WebRTC media/data are DTLS-SRTP encrypted |
-| Cross-NAT / internet use | ⚠️ STUN only today; a **TURN** relay is needed for firewalled/WAN links (planned) |
+| Cross-NAT / internet use | ⚠️ STUN by default (fine on a LAN). **TURN is supported but must be configured** — see [Configuration](#configuration); without a relay, symmetric NATs (phone hotspots, many corporate networks) will not connect |
+| Spatial layout drag-and-drop | 🚧 Preview only — it does not change the host's real monitor arrangement, and is labelled as such in the UI |
 | File transfer, rich (image) clipboard | 🚧 Not yet |
 | Native mobile/desktop store apps | ❌ Not planned — this is a web-first PWA |
 
@@ -104,6 +120,24 @@ for the full roadmap, plus [`docs/USE_CASES.md`](docs/USE_CASES.md) and
   connection back to the host, addressed by peer id.
 - **Adaptation:** secondaries send quality requests over their control channel; the host caps
   each sender independently and fair-shares the total bitrate budget.
+
+### Project structure
+
+```
+telecastt/
+├── backend/            # Node signaling server + Windows host companion
+│   ├── server.js       #   Express + ws signaling, rate limiting, device APIs
+│   ├── lib/            #   room-registry (multi-peer), input-controller, idd-controller, ...
+│   └── test/           #   unit tests  (npm test)
+├── frontend/           # React + TypeScript + Vite web app (both host & client roles)
+│   └── src/
+│       ├── hooks/      #   useWebRTC (the mesh), usePointerCapture, useDisplayCapture, ...
+│       ├── components/ #   HostView, ClientView, VideoStage, ControlDock, ...
+│       └── lib/        #   peer-io, api, types, env
+├── scripts/            # Windows PowerShell helpers (virtual display, input, Bluetooth PAN)
+├── docs/               # roadmaps, optimization, use-case matrix, security audit, demo
+└── assets/             # brand logo
+```
 
 ---
 
@@ -156,26 +190,88 @@ stay trusted. Set `TELECASTT_TLS=0` (both backend and frontend) to fall back to 
 
 ---
 
+## Configuration
+
+Everything below is optional — the defaults work on a LAN.
+
+**Frontend** (`frontend/.env`, read at build time by Vite):
+
+| Variable | Purpose |
+| :-- | :-- |
+| `VITE_TURN_URLS` | Comma-separated TURN URLs, appended to the default STUN list. **Required for cross-NAT** (hotspots, symmetric NAT) — STUN alone cannot punch through. |
+| `VITE_TURN_USERNAME` / `VITE_TURN_CREDENTIAL` | Credentials for the above. |
+| `VITE_ICE_SERVERS` | A JSON `RTCIceServer[]` that replaces the ICE list wholesale. |
+
+**Backend** (`backend/.env`, loaded via `dotenv`):
+
+| Variable | Default | Purpose |
+| :-- | :-- | :-- |
+| `PORT` | `3001` | Signaling / device-control port. |
+| `MAX_PEERS_PER_ROOM` | `8` | Host + secondaries per session. |
+| `MAX_WS_CLIENTS` | `200` | Global cap on concurrent signaling sockets. |
+| `MAX_WS_CLIENTS_PER_IP` | `24` | Per-source cap on concurrent signaling sockets. |
+| `TELECASTT_PS_TIMEOUT_MS` | `120000` | Timeout for a host-companion PowerShell call. |
+
+---
+
+## Development & testing
+
+Requirements: **Node 18+** (20 recommended). Install per package.
+
+**Backend**
+```bash
+cd backend
+npm install
+npm test      # unit tests: binary protocol, rate limiter, room registry, input sanitizer,
+              #             PowerShell result parsing & argument quoting
+npm start     # signaling server + host companion (port 3001)
+```
+
+**Frontend**
+```bash
+cd frontend
+npm install
+npm run dev        # dev server (Vite, --host so other devices can reach it)
+npm run build      # production build
+npm run typecheck  # tsc --noEmit
+npm run lint       # oxlint
+```
+
+Everything above passes clean. The backend tests run **cross-platform** — OS input injection
+degrades gracefully when it can't spawn (e.g. off Windows), so you can develop and test the app
+on any OS; only the actual OS-level injection needs a Windows host.
+
+---
+
 ## Security
 
 Telecastt injects OS input, so it treats authorization seriously:
 
-- **Authenticated host** — the host proves itself with a per-room token on join; a reconnecting
-  host reclaims its slot instead of being locked out.
+- **Authenticated host** — the host proves itself with a per-room token on join, compared in
+  constant time; a reconnecting host reclaims its slot instead of being locked out.
 - **Host-only injection** — only the authenticated host peer may drive OS input over the socket;
   a joined secondary cannot inject directly.
-- **Rate-limited signaling** — per-connection message limits and per-IP throttling on join blunt
-  flooding and room-code brute forcing.
+- **40-bit room codes** — 8 CSPRNG symbols from an ambiguity-free alphabet. Failed joins draw on
+  a dedicated per-IP budget (~12/min) and the socket is dropped once it's spent, so each further
+  guess costs a full reconnect — which is itself capped per IP.
+- **Rate-limited, bounded signaling** — per-connection message limits, per-IP HTTP throttling, and
+  caps on concurrent sockets both globally and per source.
 - **Token-gated device control** — virtual-display / Bluetooth endpoints (incl. an elevated
-  driver install) require the host token, closing drive-by CSRF.
+  driver install) require the host token.
+- **Server-enforced origin allow-list** — a request from an untrusted origin is rejected with 403
+  before any handler runs, so a drive-by page cannot fire a side effect it merely can't read.
+  Responses carry a strict CSP, `frame-ancestors 'none'`, `nosniff` and `no-store`.
 - **Sanitized input** — every remote input payload is coerced to a fixed, allow-listed, clamped
-  shape before it reaches the injector (no shell, no command injection).
-- **Origin allow-list** — signaling accepts only same-machine / private-LAN origins.
-- **TLS by default** — app, API and signaling are served over HTTPS/`wss://` with a local CA
-  (fingerprint-verified when a device first trusts it).
+  shape before it reaches the injector, which is spawned with **no shell** and fed JSON on stdin.
+  Writes respect backpressure, so an input flood can't grow an unbounded buffer.
+- **Verified driver package** — the virtual-display archive is pinned by SHA-256 and checked
+  *before* extraction; a mismatch refuses the install rather than trusting the download.
 
-Remaining gaps (host-approval consent, longer codes) are tracked in
-[`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md).
+- **TLS by default** — app, API and signaling are served over HTTPS/`wss://` with a local CA
+  (fingerprint-verified when a device first trusts it). The CA key never leaves the host.
+
+See [`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md) for the full audit, what has since been
+remediated, and what remains (host-approval consent).
 
 ---
 
